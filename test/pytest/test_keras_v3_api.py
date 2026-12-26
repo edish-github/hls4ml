@@ -689,17 +689,18 @@ def test_relu_max_value(test_case_id, backend, io_type):
     np.testing.assert_allclose(hls_prediction, keras_prediction, rtol=0, atol=0.05)
 
 
-@pytest.mark.parametrize('backend', ['Vivado', 'Vitis', 'Altera'])
+@pytest.mark.parametrize('backend', ['Vivado', 'Vitis', 'Altera', 'Catapult'])
 @pytest.mark.parametrize('io_type', ['io_parallel', 'io_stream'])
-def test_selu_slope(test_case_id, backend, io_type):
-    # The slope for positive inputs, 1.0507, does not fit in the input type
-    model = keras.Sequential([keras.layers.Input((8,), name='inp'), Activation('selu')])
+@pytest.mark.parametrize('narrow_layer', ['inp', 'act'])
+def test_selu_slope(test_case_id, narrow_layer, backend, io_type):
+    # The slope for positive inputs, 1.0507, does not fit in the input or the output type
+    model = keras.Sequential([keras.layers.Input((8,), name='inp'), Activation('selu', name='act')])
 
     X_input = np.arange(800).reshape(100, 8) / 1024
     keras_prediction = model.predict(X_input, verbose=0)  # type: ignore
 
     config = hls4ml.utils.config_from_keras_model(model, granularity='name', backend=backend)
-    config['LayerName']['inp']['Precision']['result'] = 'fixed<16,1>'
+    config['LayerName'][narrow_layer]['Precision']['result'] = 'fixed<16,1>'
     output_dir = str(test_root_path / test_case_id)
     hls_model = hls4ml.converters.convert_from_keras_model(
         model, hls_config=config, output_dir=output_dir, backend=backend, io_type=io_type
