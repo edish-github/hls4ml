@@ -49,4 +49,7 @@ I/O Types and Strategy
 Currently, only ``io_parallel`` is supported. ``Strategy`` is ignored.
 All operations are fully unrolled.
 
+``Einsum`` and ``EinsumDense`` support tensors with up to four dimensions, not counting the batch. An axis that appears in
+only one of the inputs must also appear in the output, and the two inputs of ``Einsum`` must be different tensors.
+
 Since XLS supports only signed ``FixedPoint`` type (similar to ``ap_fixed``), all unsigned types are converted to signed types (with an extra bit added).

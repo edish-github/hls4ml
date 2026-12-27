@@ -444,7 +444,7 @@ class XLSWeightVariableDefinition:
         data = self.data
         expected_shape = None
         if weights_key == 'bias':
-            expected_shape = (output_var.shape[-1],)
+            expected_shape = None if class_name == 'EinsumDense' else (output_var.shape[-1],)
         else:
             if class_name == 'PReLU':
                 assert weights_key == 'param', (
@@ -484,6 +484,9 @@ class XLSWeightVariableDefinition:
                     # Transpose the weights so that we can call dot_prod(x, w[i]) in nnet_utils/dense.x
                     data = data.T
                     expected_shape = (output_var.shape[0], input_var.shape[0])
+                case 'EinsumDense':
+                    # Already in the layout of nnet_utils/einsum.x, which checks the sizes
+                    pass
                 case 'PReLU':
                     expected_shape = (input_var.shape[0],)
                 case _:

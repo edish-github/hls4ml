@@ -46,6 +46,7 @@ KERAS3_LIST = {
     'test_da_custom_layer',
     'test_einsum_dense',
     'test_qeinsum',
+    'test_xls_einsum',
     'test_multiout_onnx',
     'test_keras_v3_profiling',
     'test_sparsepixels',

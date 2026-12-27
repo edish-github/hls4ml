@@ -99,7 +99,7 @@ def xls_min_input_rank(node: Layer) -> int:
         return 3
     elif name.endswith('1D'):
         return 2
-    elif name in ('Reshape', 'Concatenate'):
+    elif name in ('Reshape', 'Concatenate', 'Einsum', 'EinsumDense'):
         return len(node.get_input_variable().shape)
     elif name == 'Transpose':
         return len(node.get_attr('perm'))
@@ -123,8 +123,13 @@ def xls_extra_func_params(node: Layer) -> list[XLSConstDefinition]:
         if axis == -1:
             axis = rank - 1
         return [XLSConstDefinition(name='AXIS', value=axis, type='u32')]
-    elif class_name in ('Dense', 'Dot'):
+    elif class_name in ('Dense', 'Dot', 'EinsumDense'):
         return xls_named_type_definitions(layer, 'accum_t')
+    elif class_name == 'Einsum':
+        return xls_named_type_definitions(layer, 'accum_t') + [
+            XLSConstDefinition(name=key.upper(), value=layer.get_attr(key), type='u32')
+            for key in ('n_inplace', 'n_free0', 'n_free1', 'n_contract')
+        ]
     elif class_name in ('Conv1D', 'DepthwiseConv1D'):
         return xls_named_type_definitions(layer, 'accum_t') + [
             XLSConstDefinition(name='STRIDE', value=layer.get_attr('stride_width'), type='u32'),
@@ -227,6 +232,13 @@ def xls_extra_func_args(node: Layer) -> list[XLSConstDefinition]:
                 return [
                     XLSConstDefinition(name='ACTIVATION_PARAM', value=XLSFixedPointDefinition.from_float(value, precision))
                 ]
+        case 'Einsum' | 'EinsumDense':
+            keys = ('inp0_idx', 'inp1_idx', 'out_idx') if layer.class_name == 'Einsum' else ('inp_idx', 'out_idx')
+            tables = {key: layer.get_attr(key) for key in keys}
+            return [
+                XLSConstDefinition(name=key.upper(), value=f'[{", ".join(map(str, t))}]', type=f'u32[{len(t)}]')
+                for key, t in tables.items()
+            ]
         case 'TernaryTanh':
             # The output is 1 at or above the threshold, so it is rounded up to the resolution of the input
             fractional = -layer.get_input_variable().type.precision.xls_binary_exponent
@@ -274,6 +286,10 @@ def xls_func_name(node: Layer) -> XLSQualifiedName:
         case 'Concatenate':
             rank = len(node.get_input_variable().shape)
             return XLSQualifiedName(name=f'concatenate{rank}d', module_name='merge')
+        case 'Einsum':
+            return XLSQualifiedName(name='einsum', module_name='einsum')
+        case 'EinsumDense':
+            return XLSQualifiedName(name='einsum_dense', module_name='einsum')
         case 'Dot':
             return XLSQualifiedName(name='dot', module_name='merge')
         case 'Activation':
@@ -329,4 +345,14 @@ def xls_func_call(node: Layer) -> XLSFunctionCallDefinition:
     args += [w.xls_name for w in [xls_weights(node), xls_bias(node)] if w is not None]
     args += [x.lookup_table.name for x in node.get_attr('lookup_tables', [])]
     args += [x.name for x in xls_extra_func_args(node)]
+    if node.class_name in ('Einsum', 'EinsumDense'):
+        # The kernels work on flat arrays
+        for i, var in enumerate(in_vars):
+            if len(var.shape) > 1:
+                args[i] = f'fixed_point_util::flatten_{len(var.shape)}d({args[i]})'
+        dims = [dim.name for dim in node.get_output_variable().xls_dims]
+        if len(dims) > 1:
+            call = XLSFunctionCallDefinition(name=name, params=params, args=args)
+            name = XLSQualifiedName(name=f'reshape_to_{len(dims)}d', module_name='fixed_point_util')
+            return XLSFunctionCallDefinition(name=name, params=dims, args=[call])
     return XLSFunctionCallDefinition(name=name, params=params, args=args)

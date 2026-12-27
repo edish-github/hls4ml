@@ -42,6 +42,8 @@ layers:
     channels_first: *channels_first
     dilation: *dilation
   Dot:
+  Einsum:
+  EinsumDense:
   GlobalPooling1D:
   GlobalPooling2D:
   HardActivation:

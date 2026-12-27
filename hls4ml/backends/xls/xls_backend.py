@@ -11,6 +11,7 @@ from numpy.typing import ArrayLike, NDArray
 from hls4ml.backends.xls.xls_types import XLSFixedPointPrecisionDefinitionBase, float_to_significand
 from hls4ml.model.types import FixedPrecisionType
 from hls4ml.utils.dependency import requires
+from hls4ml.utils.einsum_utils import parse_einsum
 
 if TYPE_CHECKING:
     from hls4ml.model.graph import ModelGraph
@@ -21,7 +22,7 @@ import numpy as np
 
 from hls4ml.backends import FPGABackend
 from hls4ml.model.flow import register_flow
-from hls4ml.model.layers import Softmax
+from hls4ml.model.layers import Einsum, EinsumDense, Softmax
 from hls4ml.model.optimizer import get_backend_passes, layer_optimizer
 
 
@@ -128,6 +129,48 @@ class XLSBackend(FPGABackend):
     @layer_optimizer(Softmax)
     def init_softmax(self, layer):
         self.validate_softmax_axis(layer, last_axis_only=True)
+
+    @layer_optimizer(EinsumDense)
+    def init_einsum_dense(self, layer):
+        kernel, bias = layer.get_attr('weight_data'), layer.get_attr('bias_data')
+        inp_shape, out_shape = layer.get_attr('inp_shape'), layer.get_attr('out_shape')
+        recipe = self._parse_einsum(layer, inp_shape, kernel.shape, out_shape)
+        inp_perm, kernel_perm = recipe['in_transpose_idxs']
+        out_perm = recipe['out_transpose_idxs']
+        bias = np.zeros(out_shape) if bias is None else np.broadcast_to(bias, out_shape)
+        layer.set_attr('weight_data', kernel.transpose(kernel_perm).reshape(recipe['I'], recipe['L1'], recipe['C']))
+        layer.set_attr('bias_data', bias.transpose(np.argsort(out_perm)).reshape(recipe['I'], recipe['L0'], recipe['L1']))
+        layer.set_attr('inp_idx', self._transpose_index(inp_shape, inp_perm))
+        layer.set_attr('out_idx', self._transpose_index(recipe['out_interpert_shape'], out_perm))
+        layer.add_weights()
+        layer.add_bias()
+
+    @layer_optimizer(Einsum)
+    def init_einsum(self, layer):
+        if layer.inputs[0] == layer.inputs[1]:
+            raise NotImplementedError(f'Einsum layer {layer.name}: using the same tensor for both inputs is not supported.')
+        shapes = layer.get_attr('inp0_shape'), layer.get_attr('inp1_shape')
+        recipe = self._parse_einsum(layer, *shapes, layer.get_attr('out_shape'))
+        for key, size in (('n_inplace', 'I'), ('n_free0', 'L0'), ('n_free1', 'L1'), ('n_contract', 'C')):
+            layer.set_attr(key, recipe[size])
+        for i, (shape, perm) in enumerate(zip(shapes, recipe['in_transpose_idxs'])):
+            layer.set_attr(f'inp{i}_idx', self._transpose_index(shape, perm))
+        layer.set_attr('out_idx', self._transpose_index(recipe['out_interpert_shape'], recipe['out_transpose_idxs']))
+
+    @staticmethod
+    def _parse_einsum(layer, shape0, shape1, out_shape):
+        recipe = parse_einsum(layer.get_attr('equation'), shape0, shape1)
+        name = f'{layer.class_name} layer {layer.name}'
+        if any(recipe['direct_sum_axis']):
+            raise NotImplementedError(f'{name}: summing over an axis of only one input is not supported.')
+        shapes = (shape0, out_shape) if layer.class_name == 'EinsumDense' else (shape0, shape1, out_shape)
+        if any(len(shape) > 4 for shape in shapes):
+            raise NotImplementedError(f'{name}: tensors with more than 4 dimensions are not supported.')
+        return recipe
+
+    @staticmethod
+    def _transpose_index(shape, perm):
+        return np.arange(math.prod(shape)).reshape(shape).transpose(perm).ravel().tolist()
 
     def get_default_flow(self) -> str:
         return self._default_flow

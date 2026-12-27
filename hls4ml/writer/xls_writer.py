@@ -10,6 +10,7 @@ from hls4ml.backends.xls.xls_layer_util import (
     xls_extra_func_args,
     xls_extra_func_params,
     xls_func_call,
+    xls_func_name,
     xls_min_input_rank,
     xls_module_name,
     xls_weights_definitions,
@@ -290,7 +291,7 @@ class XLSWriter(Writer):
                     imports = []
                     if layer.class_name != 'Input':
                         imports += [xls_module_name(model.graph[inp]) for inp in layer.inputs]
-                    func_namespace = func_call.name.module_name
+                    func_namespace = xls_func_name(layer).module_name
                     if func_namespace is not None and func_namespace != 'fixed_point_util':
                         imports.append(f'nnet_utils.{func_namespace}')
                     if layer.get_attr('lookup_tables'):
